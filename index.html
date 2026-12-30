@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ナナトリドリ！オンライン</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Firebase SDK (v9 compat) -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <style>
+    body {
+      background-color: #f1f5f9;
+      color: #0f172a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .card-aspect { aspect-ratio: 2 / 3; }
+    .card-selected {
+      transform: translateY(-10px);
+      box-shadow: 0 10px 18px -4px rgba(225, 29, 72, 0.45);
+      outline: 3px solid #e11d48;
+      z-index: 10;
+    }
+    .hand-scroll::-webkit-scrollbar { height: 6px; }
+    .hand-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+    .drawer-backdrop { transition: opacity 0.2s ease; }
+    .drawer-panel { transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- トップ説明文（ジャストワン準拠） -->
+  <div class="w-full max-w-md mx-auto px-4 pt-3 pb-1 text-center text-xs font-bold text-slate-500">
+    手札を並び替えずに場を上書きする鳥カード対戦ゲーム
+  </div>
+
+  <!-- メインコンテナ -->
+  <main class="w-full max-w-md mx-auto px-4 pb-8 flex-1">
+
+    <!-- ==================== 1. ホーム画面 ==================== -->
+    <section id="view-home" class="bg-white rounded-3xl shadow-sm border border-slate-200 p-6 mt-2">
+      <div class="text-center mb-6">
+        <h1 class="text-2xl font-black tracking-tight text-slate-900 flex items-center justify-center gap-2">
+          <span class="text-2xl">🐦</span> ナナトリドリ！オンライン
+        </h1>
+        <div id="firebase-badge" class="mt-2 inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+          準備中…
+        </div>
+      </div>
+
+      <div class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">ニックネーム</label>
+          <input id="input-nickname" type="text" maxlength="12" placeholder="そえた"
+            class="w-full px-4 py-3 rounded-xl border border-slate-300 text-base font-bold focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-rose-500" />
+        </div>
+
+        <button onclick="openMasterModal('create')"
+          class="w-full py-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white font-black text-base shadow-sm transition">
+          新しく部屋をつくる（マスター）
+        </button>
+
+        <div class="pt-2">
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">4桁のルームコードで入室</label>
+          <div class="flex gap-2">
+            <input id="input-room-code" type="text" inputmode="numeric" maxlength="4" placeholder="7156"
+              class="flex-1 px-4 py-3 rounded-xl border border-slate-300 text-center text-lg font-black tracking-[0.25em] focus:outline-none focus:ring-2 focus:ring-slate-800" />
+            <button onclick="joinRoomAsChild()"
+              class="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white font-black text-sm transition">
+              入室
+            </button>
+          </div>
+        </div>
+
+        <!-- 前回の部屋復帰エリア -->
+        <div id="rejoin-box" class="hidden mt-4 p-4 rounded-2xl bg-sky-50 border border-sky-200 space-y-2.5">
+          <div class="text-xs font-bold text-sky-900">前回の部屋が残っています</div>
+          <button onclick="rejoinSavedRoom(false)"
+            class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-sm transition">
+            ルーム <span id="rejoin-room-id">----</span> に再度入る
+          </button>
+          <button onclick="openMasterModal('rejoin')"
+            class="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-sm transition flex items-center justify-center gap-1.5">
+            <span>👑</span> マスターとして再度入る
+          </button>
+        </div>
+
+        <div class="pt-2 text-center">
+          <button onclick="startDemoGame()" class="text-xs font-bold text-slate-500 underline hover:text-slate-800">
+            ひとりで練習（CPU対戦DEMO）
+          </button>
+        </div>
+
+        <div id="home-status" class="text-center text-xs font-bold text-slate-400">準備OK！</div>
+      </div>
+    </section>
+
+    <!-- ==================== 2. ロビー待機画面（ジャストワン準拠） ==================== -->
+    <section id="view-lobby" class="hidden space-y-4 mt-2">
+      <!-- ダークヘッダーバー -->
+      <div class="bg-slate-900 text-white rounded-2xl px-4 py-3 flex items-center justify-between shadow-sm">
+        <div>
+          <div class="text-lg font-black tracking-wide">
+            ルーム：<span id="lobby-room-code" class="text-amber-400">----</span>
+          </div>
+          <div class="text-[11px] font-bold text-slate-300">ロビー待機中</div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="manualRefresh()"
+            class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 active:scale-95 text-xs font-bold flex items-center gap-1 transition">
+            ↻ 更新
+          </button>
+          <button onclick="toggleMenu(true)"
+            class="w-9 h-8 rounded-lg bg-slate-700 hover:bg-slate-600 active:scale-95 flex items-center justify-center text-lg font-bold transition"
+            aria-label="メニュー">
+            ☰
+          </button>
+        </div>
+      </div>
+
+      <!-- 招待（QRコード・URL・SNS送信） -->
+      <div class="bg-amber-50/70 rounded-2xl border-2 border-dashed border-amber-300 p-4">
+        <div class="text-sm font-black text-slate-800 mb-3 flex items-center gap-1.5">
+          <span>🔗</span> 友達を招待（QRコード・URL）
+        </div>
+        <div class="flex gap-3 items-start">
+          <div class="bg-white p-2 rounded-xl border border-slate-200 shrink-0 text-center">
+            <div id="lobby-qrcode" class="w-[116px] h-[116px] flex items-center justify-center mx-auto"></div>
+            <div class="text-[10px] font-bold text-slate-500 mt-1">スマホで読み取り</div>
+          </div>
+          <div class="flex-1 min-w-0 space-y-2">
+            <div id="lobby-invite-url"
+              class="bg-white border border-slate-200 rounded-xl p-2 text-[11px] font-mono text-slate-600 break-all leading-snug">
+              URL生成中...
+            </div>
+            <button onclick="copyInviteUrl()"
+              class="w-full py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-black text-xs transition flex items-center justify-center gap-1.5">
+              <span>🔗</span> <span id="copy-btn-text">URLをコピー</span>
+            </button>
+            <button onclick="shareToSNS()"
+              class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-black text-xs transition flex items-center justify-center gap-1.5 shadow-sm">
+              <span>💬</span> LINE・SNSで送る
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 参加メンバー＆ルール設定 -->
+      <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
+        <div>
+          <h2 class="text-base font-black text-slate-900 mb-2.5">
+            参加メンバー（<span id="lobby-player-count">0</span>人）
+          </h2>
+          <div id="lobby-player-list" class="space-y-2"></div>
+        </div>
+
+        <p class="text-[11px] text-slate-500 leading-relaxed">
+          3〜6人用（初期8枚・山札あり・ペンギン2個）と、2人用デュエル（初期11枚・表向き2枚）に対応しています。
+        </p>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">ゲームモード</label>
+            <select id="setting-mode" onchange="updateLobbySettings()"
+              class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold bg-white">
+              <option value="auto">自動（人数で決定）</option>
+              <option value="normal">3〜6人用ルール</option>
+              <option value="duel">2人用デュエル</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">勝利条件</label>
+            <select id="setting-rounds" onchange="updateLobbySettings()"
+              class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold bg-white">
+              <option value="1">1ラウンド勝負</option>
+              <option value="3">3ラウンド合計</option>
+            </select>
+          </div>
+        </div>
+
+        <button id="btn-start-game" onclick="startGame()"
+          class="w-full py-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white font-black text-base shadow-sm transition">
+          ゲームスタート！
+        </button>
+        <div id="lobby-wait-msg" class="hidden text-center text-xs font-bold text-slate-500">
+          マスターがゲームを開始するのを待っています…
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. ゲーム画面 ==================== -->
+    <section id="view-game" class="hidden space-y-3 mt-2">
+      <!-- ダークヘッダーバー -->
+      <div class="bg-slate-900 text-white rounded-2xl px-4 py-2.5 flex items-center justify-between shadow-sm">
+        <div>
+          <div class="text-sm font-black tracking-wide flex items-center gap-2">
+            <span>ルーム：<span id="game-room-code" class="text-amber-400">----</span></span>
+            <span id="game-deck-badge" class="text-[10px] bg-slate-700 px-2 py-0.5 rounded-full">山札: 0</span>
+          </div>
+          <div id="game-turn-label" class="text-[11px] font-bold text-amber-300">ターン確認中…</div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button onclick="manualRefresh()"
+            class="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 active:scale-95 text-[11px] font-bold transition">
+            ↻ 更新
+          </button>
+          <button onclick="toggleMenu(true)"
+            class="w-8 h-8 rounded-lg bg-slate-700 hover:bg-slate-600 active:scale-95 flex items-center justify-center text-base font-bold transition">
+            ☰
+          </button>
+        </div>
+      </div>
+
+      <!-- 他プレイヤー状況 -->
+      <div id="game-opponents" class="flex gap-2 overflow-x-auto pb-1 hand-scroll"></div>
+
+      <!-- 場のカード -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 text-center">
+        <div class="flex items-center justify-between text-xs font-bold text-slate-500 mb-2">
+          <span>場のカード（<span id="field-owner">なし</span>）</span>
+          <span id="field-strength" class="text-rose-600 font-black">場なし</span>
+        </div>
+        <div id="field-cards" class="min-h-[112px] flex items-center justify-center gap-2">
+          <span class="text-xs font-bold text-slate-400">好きな同じ数字をまとめて出せます</span>
+        </div>
+        <div id="field-scout-hint" class="hidden mt-2 text-[11px] font-bold text-sky-700 bg-sky-50 rounded-lg py-1 px-2">
+          場の「左端」か「右端」のカードをタップして手札に差し込めます
+        </div>
+      </div>
+
+      <!-- アクションボタン＆状態メッセージ -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 space-y-2">
+        <div id="game-status-msg" class="text-center text-xs font-bold text-slate-700">自分の手札をタップして選択</div>
+        <div class="flex gap-2">
+          <button id="btn-play" onclick="playSelectedCards()" disabled
+            class="flex-1 py-2.5 rounded-xl bg-rose-600 disabled:bg-slate-300 text-white font-black text-sm transition">
+            場に出す
+          </button>
+          <button id="btn-draw-pass" onclick="drawOrPass()"
+            class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:bg-slate-300 text-white font-black text-xs transition">
+            山札を引く
+          </button>
+        </div>
+      </div>
+
+      <!-- 自分の手札（並び替え不可） -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-3">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-black text-slate-800">あなたの手札（<span id="my-hand-count">0</span>枚）</span>
+          <span class="text-[10px] font-bold text-slate-400">並び替え不可</span>
+        </div>
+        <div id="my-hand" class="flex items-end gap-1.5 overflow-x-auto pb-2 pt-3 px-1 hand-scroll min-h-[126px]"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 4. 結果画面 ==================== -->
+    <section id="view-result" class="hidden bg-white rounded-3xl border border-slate-200 shadow-sm p-6 mt-2 text-center space-y-4">
+      <div class="text-4xl">🏆</div>
+      <h2 id="result-title" class="text-2xl font-black text-slate-900">ラウンド終了！</h2>
+      <div id="result-list" class="space-y-2 text-left"></div>
+      <div class="flex gap-2 pt-2">
+        <button onclick="returnToLobby()" class="flex-1 py-3 rounded-xl bg-rose-600 text-white font-black text-sm">
+          ロビーに戻る
+        </button>
+        <button onclick="confirmGoHome()" class="px-5 py-3 rounded-xl bg-slate-200 text-slate-800 font-black text-sm">
+          ホーム
+        </button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== マスターパスワード モーダル ==================== -->
+  <div id="modal-master" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl w-full max-w-sm p-6 shadow-xl space-y-4">
+      <h3 class="text-lg font-black text-slate-900">👑 マスター認証</h3>
+      <p class="text-xs text-slate-600">マスターパスワードを入力してください。</p>
+      <input id="input-master-pass" type="password" placeholder="パスワード"
+        class="w-full px-4 py-3 rounded-xl border border-slate-300 font-bold focus:outline-none focus:ring-2 focus:ring-rose-500" />
+      <div id="master-pass-error" class="hidden text-xs font-bold text-rose-600">パスワードが違います</div>
+      <div class="flex gap-2">
+        <button onclick="closeMasterModal()" class="flex-1 py-2.5 rounded-xl bg-slate-200 text-slate-700 font-bold text-sm">
+          キャンセル
+        </button>
+        <button onclick="submitMasterAuth()" class="flex-1 py-2.5 rounded-xl bg-rose-600 text-white font-black text-sm">
+          認証する
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== ハンバーガーメニュー ドロワー ==================== -->
+  <div id="menu-backdrop" onclick="toggleMenu(false)" class="hidden drawer-backdrop fixed inset-0 bg-slate-900/50 z-40"></div>
+  <aside id="menu-drawer" class="drawer-panel fixed top-0 right-0 h-full w-80 max-w-[85vw] bg-white z-50 shadow-2xl translate-x-full flex flex-col">
+    <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+      <span class="font-black text-base">メニュー・ルール</span>
+      <button onclick="toggleMenu(false)" class="text-xl font-bold px-2">✕</button>
+    </div>
+    <div class="flex-1 overflow-y-auto p-5 space-y-5 text-xs leading-relaxed text-slate-700">
+      <div class="space-y-2">
+        <button onclick="manualRefresh(); toggleMenu(false);"
+          class="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 font-bold text-slate-800">
+          ↻ 最新状態に更新（部屋を維持）
+        </button>
+        <button onclick="confirmGoHome()"
+          class="w-full py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 font-bold text-rose-700">
+          🏠 ホーム画面に戻る
+        </button>
+      </div>
+
+      <div>
+        <h4 class="font-black text-sm text-slate-900 mb-1.5">基本ルール</h4>
+        <ul class="list-disc pl-4 space-y-1">
+          <li>手札の<strong>並び順は絶対に変えられません</strong>。</li>
+          <li><strong>隣り合っている同じ数字</strong>をまとめて出せます。</li>
+          <li>場より<strong>「枚数が多い」</strong>か、同じ枚数で<strong>「数字が大きい」</strong>と上書きできます。</li>
+          <li>出した後は、前の場の<strong>両端どちらかのカード1枚</strong>を手札の好きな位置に差し込む（回収）こともできます。</li>
+          <li>手札を最初になくした人の勝ち！</li>
+        </ul>
+      </div>
+
+      <div>
+        <h4 class="font-black text-sm text-slate-900 mb-2">鳥カード一覧（1〜7）</h4>
+        <div id="menu-card-list" class="grid grid-cols-4 gap-2"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg z-50"></div>
+
+<script>
+// ============================================================
+// 1. Firebase 設定（ここに自分のfirebaseConfigを貼り付けてください）
+// ============================================================
+const firebaseConfig = {
+  apiKey: "AIzaSyCvBKFwYfP-xG_HO3pT3xBvFfqswfu2qiM",
+  authDomain: "quiz-c6e40.firebaseapp.com",
+  projectId: "quiz-c6e40",
+  storageBucket: "quiz-c6e40.firebasestorage.app",
+  messagingSenderId: "1032003567250",
+  appId: "1:1032003567250:web:52d6344fafe82756fcb04b"
+};
+
+const MASTER_PASSWORD = "soeta";
+const STORAGE_KEY = "nanatoridori_online_state_v1";
+
+// 鳥カード定義（ご指定のファイル名）
+const BIRD_CARDS = {
+  1: { name: "カカポ",   img: "1798638378819.jpg", bg: "#6fa843", text: "#ffffff" },
+  2: { name: "すずめ",   img: "1798638382335.jpg", bg: "#c89b6e", text: "#4a2e16" },
+  3: { name: "白鳥",     img: "1798638386336.jpg", bg: "#8ecae6", text: "#023047" },
+  4: { name: "トキ",     img: "1798638391427.jpg", bg: "#f4a698", text: "#6b1f16" },
+  5: { name: "ツバメ",   img: "1798638394327.jpg", bg: "#1b3a57", text: "#ffd166" },
+  6: { name: "ニワトリ", img: "1798638398298.jpg", bg: "#c8322b", text: "#ffffff" },
+  7: { name: "イヌワシ", img: "1798638402915.jpg", bg: "#a4712b", text: "#fff8e1" }
+};
+
+let db = null;
+let isFirebaseReady = false;
+let isDemoMode = false;
+let roomUnsub = null;
+let masterModalMode = "create";
+
+// ローカルセッション状態
+let session = {
+  roomId: null,
+  playerId: null,
+  nickname: "",
+  isMaster: false
+};
+
+// 現在の部屋データ（サーバー or DEMO）
+let roomData = null;
+let selectedIndices = []; // 手札で選択中のインデックス
+let pendingScoutSide = null; // 'left' | 'right' | null
+
+// ============================================================
+// 2. 初期化 & リロード復帰
+// ============================================================
+window.addEventListener("DOMContentLoaded", () => {
+  initFirebase();
+  renderMenuCardList();
+  loadSavedSession();
+
+  // URLパラメータ ?room=XXXX があれば自動入力
+  const params = new URLSearchParams(window.location.search);
+  const urlRoom = params.get("room");
+  if (urlRoom && /^\d{4}$/.test(urlRoom)) {
+    document.getElementById("input-room-code").value = urlRoom;
+  }
+
+  // リロードしても同じ部屋に戻る
+  if (session.roomId && urlRoom === session.roomId) {
+    rejoinSavedRoom(false);
+  }
+});
+
+function initFirebase() {
+  const badge = document.getElementById("firebase-badge");
+  const isConfigured = firebaseConfig.apiKey && !firebaseConfig.apiKey.includes("YOUR_API_KEY");
+  if (isConfigured && typeof firebase !== "undefined") {
+    try {
+      if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+      db = firebase.firestore();
+      isFirebaseReady = true;
+      badge.textContent = "🟢 オンライン同期OK";
+      badge.className = "mt-2 inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800";
+    } catch (e) {
+      console.error(e);
+      badge.textContent = "🟡 Firebase初期化エラー（DEMO可）";
+    }
+  } else {
+    badge.textContent = "🟡 DEMOモード（Firebase未設定）";
+  }
+}
+
+function loadSavedSession() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved.nickname) document.getElementById("input-nickname").value = saved.nickname;
+    if (saved.roomId && saved.playerId) {
+      session = saved;
+      document.getElementById("rejoin-room-id").textContent = saved.roomId;
+      document.getElementById("rejoin-box").classList.remove("hidden");
+    }
+  } catch (e) {}
+}
+
+function saveSession() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+  } catch (e) {}
+}
+
+function setUrlRoom(roomId) {
+  const url = new URL(window.location.href);
+  if (roomId) url.searchParams.set("room", roomId);
+  else url.searchParams.delete("room");
+  window.history.replaceState({}, "", url.toString());
+}
+
+// ============================================================
+// 3. ビュー切り替え・UIヘルパー
+// ============================================================
+function showView(name) {
+  ["home", "lobby", "game", "result"].forEach(v => {
+    document.getElementById(`view-${v}`).classList.toggle("hidden", v !== name);
+  });
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => el.classList.add("hidden"), 2500);
+}
+
+function toggleMenu(open) {
+  const drawer = document.getElementById("menu-drawer");
+  const backdrop = document.getElementById("menu-backdrop");
+  if (open) {
+    backdrop.classList.remove("hidden");
+    drawer.classList.remove("translate-x-full");
+  } else {
+    backdrop.classList.add("hidden");
+    drawer.classList.add("translate-x-full");
+  }
+}
+
+function confirmGoHome() {
+  toggleMenu(false);
+  if (confirm("ホーム画面に戻りますか？（部屋データは保持されます）")) {
+    if (roomUnsub) { roomUnsub(); roomUnsub = null; }
+    isDemoMode = false;
+    setUrlRoom(null);
+    loadSavedSession();
+    showView("home");
+  }
+}
+
+function renderCardHTML(num, extraClass = "", onClickAttr = "") {
+  const info = BIRD_CARDS[num];
+  return `
+    <div ${onClickAttr} class="card-aspect relative rounded-xl overflow-hidden shadow-sm border border-black/10 select-none transition-transform shrink-0 ${extraClass}"
+         style="background:${info.bg}; color:${info.text};">
+      <img src="${info.img}" alt="${info.name}" class="w-full h-full object-cover"
+           onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+      <div class="hidden w-full h-full flex-col items-center justify-center p-1 text-center font-black">
+        <div class="text-xl leading-none">${num}</div>
+        <div class="text-[9px] mt-0.5 leading-tight">${info.name}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderMenuCardList() {
+  const wrap = document.getElementById("menu-card-list");
+  wrap.innerHTML = [1,2,3,4,5,6,7].map(n => `
+    <div class="text-center">
+      ${renderCardHTML(n, "w-full")}
+      <div class="text-[10px] font-bold mt-0.5">${n}:${BIRD_CARDS[n].name}</div>
+    </div>
+  `).join("");
+}
+
+// ============================================================
+// 4. マスター認証・部屋作成・入室
+// ============================================================
+function openMasterModal(mode) {
+  masterModalMode = mode;
+  document.getElementById("input-master-pass").value = "";
+  document.getElementById("master-pass-error").classList.add("hidden");
+  document.getElementById("modal-master").classList.remove("hidden");
+}
+
+function closeMasterModal() {
+  document.getElementById("modal-master").classList.add("hidden");
+}
+
+async function submitMasterAuth() {
+  const pass = document.getElementById("input-master-pass").value.trim();
+  if (pass !== MASTER_PASSWORD) {
+    document.getElementById("master-pass-error").classList.remove("hidden");
+    return;
+  }
+  closeMasterModal();
+  if (masterModalMode === "create") {
+    await createRoomAsMaster();
+  } else {
+    await rejoinSavedRoom(true);
+  }
+}
+
+async function createRoomAsMaster() {
+  const nick = document.getElementById("input-nickname").value.trim() || "そえた";
+  const roomId = String(Math.floor(1000 + Math.random() * 9000));
+  const playerId = "p_" + Math.random().toString(36).slice(2, 10);
+
+  session = { roomId, playerId, nickname: nick, isMaster: true };
+  saveSession();
+  setUrlRoom(roomId);
+
+  const initialData = {
+    roomId,
+    status: "lobby",
+    masterId: playerId,
+    settings: { mode: "auto", rounds: 1 },
+    players: [{ id: playerId, name: nick, isMaster: true, hand: [], score: 0, isBot: false }],
+    deck: [],
+    field: [],
+    fieldOwnerId: null,
+    fieldOwnerName: "",
+    turnIndex: 0,
+    winnerId: null,
+    updatedAt: Date.now()
+  };
+
+  if (!isFirebaseReady) {
+    isDemoMode = true;
+    roomData = initialData;
+    renderLobby();
+    showView("lobby");
+    showToast("DEMOモードで部屋を作成しました");
+    return;
+  }
+
+  try {
+    await db.collection("nanatoridori_rooms").doc(roomId).set(initialData);
+    subscribeRoom(roomId);
+    showToast(`ルーム ${roomId} を作成しました！`);
+  } catch (e) {
+    alert("部屋作成に失敗しました: " + e.message);
+  }
+}
+
+async function joinRoomAsChild() {
+  const nick = document.getElementById("input-nickname").value.trim() || "ゲスト";
+  const roomId = document.getElementById("input-room-code").value.trim();
+  if (!/^\d{4}$/.test(roomId)) {
+    alert("4桁のルームコードを入力してください");
+    return;
+  }
+  if (!isFirebaseReady) {
+    alert("Firebaseが未設定のためオンライン入室はできません。「ひとりで練習（CPU対戦DEMO）」をお試しください。");
+    return;
+  }
+
+  try {
+    const ref = db.collection("nanatoridori_rooms").doc(roomId);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      alert("そのルームコードの部屋が見つかりません");
+      return;
+    }
+    const data = snap.data();
+    const playerId = (session.roomId === roomId && session.playerId) ? session.playerId : ("p_" + Math.random().toString(36).slice(2, 10));
+    if (!data.players.find(p => p.id === playerId)) {
+      data.players.push({ id: playerId, name: nick, isMaster: false, hand: [], score: 0, isBot: false });
+      await ref.update({ players: data.players, updatedAt: Date.now() });
+    }
+    session = { roomId, playerId, nickname: nick, isMaster: data.masterId === playerId };
+    saveSession();
+    setUrlRoom(roomId);
+    subscribeRoom(roomId);
+  } catch (e) {
+    alert("入室エラー: " + e.message);
+  }
+}
+
+async function rejoinSavedRoom(asMaster) {
+  if (!session.roomId) return;
+  if (!isFirebaseReady) {
+    if (isDemoMode && roomData) {
+      renderCurrentState();
+      return;
+    }
+    alert("Firebaseが未設定のため復帰できません。");
+    return;
+  }
+  if (asMaster) {
+    session.isMaster = true;
+    saveSession();
+  }
+  setUrlRoom(session.roomId);
+  subscribeRoom(session.roomId);
+  showToast(`ルーム ${session.roomId} に復帰しました`);
+}
+
+function subscribeRoom(roomId) {
+  if (roomUnsub) roomUnsub();
+  roomUnsub = db.collection("nanatoridori_rooms").doc(roomId).onSnapshot(snap => {
+    if (!snap.exists) {
+      alert("部屋が削除されました");
+      showView("home");
+      return;
+    }
+    roomData = snap.data();
+    if (roomData.masterId === session.playerId) session.isMaster = true;
+    renderCurrentState();
+  });
+}
+
+async function manualRefresh() {
+  if (isDemoMode) {
+    renderCurrentState();
+    showToast("更新しました");
+    return;
+  }
+  if (!isFirebaseReady || !session.roomId) return;
+  try {
+    const snap = await db.collection("nanatoridori_rooms").doc(session.roomId).get();
+    if (snap.exists) {
+      roomData = snap.data();
+      renderCurrentState();
+      showToast("最新状態に更新しました");
+    }
+  } catch (e) {
+    showToast("更新に失敗しました");
+  }
+}
+
+// ============================================================
+// 5. ロビー表示・QRコード・招待コピー・SNS共有
+// ============================================================
+function renderCurrentState() {
+  if (!roomData) return;
+  if (roomData.status === "lobby") {
+    renderLobby();
+    showView("lobby");
+  } else if (roomData.status === "playing") {
+    renderGame();
+    showView("game");
+  } else if (roomData.status === "finished") {
+    renderResult();
+    showView("result");
+  }
+}
+
+function getInviteUrl() {
+  const base = window.location.origin + window.location.pathname;
+  return `${base}?room=${roomData.roomId}`;
+}
+
+function renderLobby() {
+  document.getElementById("lobby-room-code").textContent = roomData.roomId;
+  const inviteUrl = getInviteUrl();
+  document.getElementById("lobby-invite-url").textContent = inviteUrl;
+
+  // QRコード生成
+  const qrEl = document.getElementById("lobby-qrcode");
+  qrEl.innerHTML = "";
+  if (typeof QRCode !== "undefined") {
+    new QRCode(qrEl, { text: inviteUrl, width: 112, height: 112, correctLevel: QRCode.CorrectLevel.M });
+  }
+
+  // 参加メンバー
+  document.getElementById("lobby-player-count").textContent = roomData.players.length;
+  document.getElementById("lobby-player-list").innerHTML = roomData.players.map(p => {
+    const isMe = p.id === session.playerId;
+    return `
+      <div class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200">
+        <div class="flex items-center gap-2 text-sm font-black text-slate-800">
+          <span class="w-2.5 h-2.5 rounded-full ${isMe ? 'bg-rose-500' : 'bg-slate-400'}"></span>
+          <span>${p.name}${isMe ? '（あなた）' : ''}</span>
+        </div>
+        ${p.isMaster ? '<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">マスター</span>' : ''}
+      </div>
+    `;
+  }).join("");
+
+  document.getElementById("setting-mode").value = roomData.settings?.mode || "auto";
+  document.getElementById("setting-rounds").value = String(roomData.settings?.rounds || 1);
+
+  const isMaster = session.isMaster;
+  document.getElementById("btn-start-game").classList.toggle("hidden", !isMaster);
+  document.getElementById("lobby-wait-msg").classList.toggle("hidden", isMaster);
+}
+
+function copyInviteUrl() {
+  const url = getInviteUrl();
+  navigator.clipboard.writeText(url).then(() => {
+    const t = document.getElementById("copy-btn-text");
+    t.textContent = "コピーしました！";
+    showToast("招待URLをコピーしました");
+    setTimeout(() => t.textContent = "URLをコピー", 2000);
+  });
+}
+
+function shareToSNS() {
+  const url = getInviteUrl();
+  const text = `『ナナトリドリ！オンライン』で遊ぼう！\nルームコード：${roomData.roomId}\n${url}`;
+  if (navigator.share) {
+    navigator.share({ title: "ナナトリドリ！オンライン", text, url }).catch(() => {});
+  } else {
+    window.open(`https://line.me/R/msg/text/?${encodeURIComponent(text)}`, "_blank");
+  }
+}
+
+async function updateLobbySettings() {
+  if (!session.isMaster || !roomData) return;
+  const settings = {
+    mode: document.getElementById("setting-mode").value,
+    rounds: Number(document.getElementById("setting-rounds").value)
+  };
+  roomData.settings = settings;
+  await pushRoomUpdate({ settings });
+}
+
+// ============================================================
+// 6. ゲームロジック（DEMO CPU対戦 & オンライン共通）
+// ============================================================
+function createDeck() {
+  const deck = [];
+  for (let n = 1; n <= 7; n++) {
+    for (let i = 0; i < 9; i++) deck.push(n);
+  }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+}
+
+function startDemoGame() {
+  const nick = document.getElementById("input-nickname").value.trim() || "そえた";
+  isDemoMode = true;
+  session = { roomId: "DEMO", playerId: "me", nickname: nick, isMaster: true };
+  roomData = {
+    roomId: "DEMO",
+    status: "lobby",
+    masterId: "me",
+    settings: { mode: "auto", rounds: 1 },
+    players: [
+      { id: "me", name: nick, isMaster: true, hand: [], score: 0, isBot: false },
+      { id: "bot1", name: "CPU カカポ", isMaster: false, hand: [], score: 0, isBot: true },
+      { id: "bot2", name: "CPU ツバメ", isMaster: false, hand: [], score: 0, isBot: true }
+    ],
+    deck: [],
+    field: [],
+    fieldOwnerId: null,
+    fieldOwnerName: "",
+    turnIndex: 0,
+    winnerId: null
+  };
+  startGame();
+}
+
+async function startGame() {
+  if (!roomData) return;
+  const deck = createDeck();
+  const count = roomData.players.length;
+  const handSize = count === 2 ? 11 : 8;
+
+  roomData.players.forEach(p => {
+    p.hand = deck.splice(0, handSize);
+  });
+  roomData.deck = deck;
+  roomData.field = [];
+  roomData.fieldOwnerId = null;
+  roomData.fieldOwnerName = "";
+  roomData.turnIndex = Math.floor(Math.random() * count);
+  roomData.status = "playing";
+  roomData.winnerId = null;
+  selectedIndices = [];
+  pendingScoutSide = null;
+
+  await pushRoomUpdate({
+    players: roomData.players,
+    deck: roomData.deck,
+    field: [],
+    fieldOwnerId: null,
+    fieldOwnerName: "",
+    turnIndex: roomData.turnIndex,
+    status: "playing",
+    winnerId: null
+  });
+  renderGame();
+  showView("game");
+  maybeTriggerBotTurn();
+}
+
+function isMyTurn() {
+  return roomData && roomData.players[roomData.turnIndex]?.id === session.playerId;
+}
+
+function canBeatField(cards) {
+  if (!cards || cards.length === 0) return false;
+  const num = cards[0];
+  if (!cards.every(c => c === num)) return false;
+  if (!roomData.field || roomData.field.length === 0) return true;
+  if (cards.length > roomData.field.length) return true;
+  if (cards.length === roomData.field.length && num > roomData.field[0]) return true;
+  return false;
+}
+
+function renderGame() {
+  document.getElementById("game-room-code").textContent = roomData.roomId;
+  document.getElementById("game-deck-badge").textContent = `山札: ${roomData.deck.length}`;
+  const current = roomData.players[roomData.turnIndex];
+  const myTurn = current?.id === session.playerId;
+  document.getElementById("game-turn-label").textContent = myTurn ? "あなたのターン！" : `${current?.name} のターン`;
+
+  // 他プレイヤー
+  document.getElementById("game-opponents").innerHTML = roomData.players.map((p, idx) => {
+    const active = idx === roomData.turnIndex;
+    return `
+      <div class="shrink-0 px-3 py-2 rounded-xl border text-xs font-bold ${active ? 'bg-amber-50 border-amber-400 text-amber-900' : 'bg-white border-slate-200 text-slate-700'}">
+        <div>${p.name}</div>
+        <div class="text-[10px] text-slate-500">残り ${p.hand.length}枚</div>
+      </div>
+    `;
+  }).join("");
+
+  // 場
+  document.getElementById("field-owner").textContent = roomData.fieldOwnerName || "なし";
+  if (roomData.field.length === 0) {
+    document.getElementById("field-strength").textContent = "場なし";
+    document.getElementById("field-cards").innerHTML = `<span class="text-xs font-bold text-slate-400">好きな同じ数字をまとめて出せます</span>`;
+    document.getElementById("field-scout-hint").classList.add("hidden");
+  } else {
+    document.getElementById("field-strength").textContent = `${roomData.field[0]} × ${roomData.field.length}枚`;
+    document.getElementById("field-cards").innerHTML = roomData.field.map((n, i) => {
+      const isEdge = i === 0 || i === roomData.field.length - 1;
+      const side = i === 0 ? "left" : (i === roomData.field.length - 1 ? "right" : "");
+      const click = (myTurn && isEdge) ? `onclick="selectScoutEdge('${side}')"` : "";
+      const highlight = (pendingScoutSide === side && isEdge) ? "ring-4 ring-sky-400 scale-105" : "";
+      return renderCardHTML(n, `w-16 cursor-pointer ${highlight}`, click);
+    }).join("");
+    document.getElementById("field-scout-hint").classList.toggle("hidden", !myTurn);
+  }
+
+  // 自分の手札
+  const me = roomData.players.find(p => p.id === session.playerId);
+  document.getElementById("my-hand-count").textContent = me?.hand.length || 0;
+  const handEl = document.getElementById("my-hand");
+  if (!me) {
+    handEl.innerHTML = "";
+    return;
+  }
+
+  if (pendingScoutSide) {
+    // 差し込みスロット表示
+    const parts = [];
+    for (let i = 0; i <= me.hand.length; i++) {
+      parts.push(`<button onclick="insertScoutedCard(${i})" class="shrink-0 h-20 px-2 rounded-lg bg-sky-100 hover:bg-sky-200 border-2 border-dashed border-sky-400 text-sky-800 text-[10px] font-black">＋挿す</button>`);
+      if (i < me.hand.length) {
+        parts.push(renderCardHTML(me.hand[i], "w-14 opacity-80"));
+      }
+    }
+    handEl.innerHTML = parts.join("");
+    document.getElementById("game-status-msg").textContent = "差し込みたい場所の「＋挿す」をタップしてください";
+  } else {
+    handEl.innerHTML = me.hand.map((n, idx) => {
+      const sel = selectedIndices.includes(idx) ? "card-selected" : "";
+      return renderCardHTML(n, `w-16 cursor-pointer ${sel}`, `onclick="toggleHandCard(${idx})"`);
+    }).join("");
+  }
+
+  const chosenCards = selectedIndices.map(i => me.hand[i]);
+  const playOk = myTurn && !pendingScoutSide && canBeatField(chosenCards);
+  document.getElementById("btn-play").disabled = !playOk;
+  document.getElementById("btn-draw-pass").disabled = !myTurn || !!pendingScoutSide;
+  document.getElementById("btn-draw-pass").textContent = roomData.deck.length > 0 ? "山札を引く" : "パス";
+}
+
+function toggleHandCard(idx) {
+  if (!isMyTurn() || pendingScoutSide) return;
+  const me = roomData.players.find(p => p.id === session.playerId);
+  if (selectedIndices.includes(idx)) {
+    selectedIndices = selectedIndices.filter(i => i !== idx);
+  } else if (selectedIndices.length === 0) {
+    selectedIndices = [idx];
+  } else {
+    const val = me.hand[selectedIndices[0]];
+    const min = Math.min(...selectedIndices);
+    const max = Math.max(...selectedIndices);
+    if (me.hand[idx] === val && (idx === min - 1 || idx === max + 1)) {
+      selectedIndices.push(idx);
+      selectedIndices.sort((a, b) => a - b);
+    } else {
+      selectedIndices = [idx];
+    }
+  }
+  renderGame();
+}
+
+function selectScoutEdge(side) {
+  if (!isMyTurn() || roomData.field.length === 0) return;
+  pendingScoutSide = pendingScoutSide === side ? null : side;
+  selectedIndices = [];
+  renderGame();
+}
+
+async function insertScoutedCard(pos) {
+  const me = roomData.players.find(p => p.id === session.playerId);
+  const taken = pendingScoutSide === "left" ? roomData.field.shift() : roomData.field.pop();
+  me.hand.splice(pos, 0, taken);
+  pendingScoutSide = null;
+  roomData.turnIndex = (roomData.turnIndex + 1) % roomData.players.length;
+  await pushRoomUpdate({ players: roomData.players, field: roomData.field, turnIndex: roomData.turnIndex });
+  renderGame();
+  maybeTriggerBotTurn();
+}
+
+async function playSelectedCards() {
+  if (!isMyTurn()) return;
+  const me = roomData.players.find(p => p.id === session.playerId);
+  const cards = selectedIndices.map(i => me.hand[i]);
+  if (!canBeatField(cards)) return;
+
+  // 降順に削除
+  [...selectedIndices].sort((a, b) => b - a).forEach(i => me.hand.splice(i, 1));
+  roomData.field = cards;
+  roomData.fieldOwnerId = me.id;
+  roomData.fieldOwnerName = me.name;
+  selectedIndices = [];
+
+  if (me.hand.length === 0) {
+    roomData.status = "finished";
+    roomData.winnerId = me.id;
+    await pushRoomUpdate({ players: roomData.players, field: cards, fieldOwnerId: me.id, fieldOwnerName: me.name, status: "finished", winnerId: me.id });
+    renderResult();
+    showView("result");
+    return;
+  }
+
+  roomData.turnIndex = (roomData.turnIndex + 1) % roomData.players.length;
+  await pushRoomUpdate({ players: roomData.players, field: cards, fieldOwnerId: me.id, fieldOwnerName: me.name, turnIndex: roomData.turnIndex });
+  renderGame();
+  maybeTriggerBotTurn();
+}
+
+async function drawOrPass() {
+  if (!isMyTurn()) return;
+  const me = roomData.players.find(p => p.id === session.playerId);
+  if (roomData.deck.length > 0) {
+    me.hand.push(roomData.deck.pop());
+  }
+  selectedIndices = [];
+  roomData.turnIndex = (roomData.turnIndex + 1) % roomData.players.length;
+  await pushRoomUpdate({ players: roomData.players, deck: roomData.deck, turnIndex: roomData.turnIndex });
+  renderGame();
+  maybeTriggerBotTurn();
+}
+
+function maybeTriggerBotTurn() {
+  if (!isDemoMode || roomData.status !== "playing") return;
+  const cur = roomData.players[roomData.turnIndex];
+  if (!cur?.isBot) return;
+
+  setTimeout(() => {
+    // 簡易CPU: 出せる最小の組み合わせを探す
+    let played = false;
+    for (let i = 0; i < cur.hand.length; i++) {
+      let j = i;
+      while (j + 1 < cur.hand.length && cur.hand[j + 1] === cur.hand[i]) j++;
+      const group = cur.hand.slice(i, j + 1);
+      if (canBeatField(group)) {
+        cur.hand.splice(i, group.length);
+        roomData.field = group;
+        roomData.fieldOwnerId = cur.id;
+        roomData.fieldOwnerName = cur.name;
+        played = true;
+        break;
+      }
+      i = j;
+    }
+    if (!played && roomData.deck.length > 0) {
+      cur.hand.push(roomData.deck.pop());
+    }
+    if (cur.hand.length === 0) {
+      roomData.status = "finished";
+      roomData.winnerId = cur.id;
+      renderResult();
+      showView("result");
+      return;
+    }
+    roomData.turnIndex = (roomData.turnIndex + 1) % roomData.players.length;
+    renderGame();
+    maybeTriggerBotTurn();
+  }, 900);
+}
+
+function renderResult() {
+  const winner = roomData.players.find(p => p.id === roomData.winnerId);
+  document.getElementById("result-title").textContent = winner ? `${winner.name} の勝利！` : "ラウンド終了！";
+  document.getElementById("result-list").innerHTML = roomData.players.map(p => `
+    <div class="flex items-center justify-between px-4 py-3 rounded-xl border ${p.id === roomData.winnerId ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200'}">
+      <span class="font-black text-sm">${p.name}</span>
+      <span class="text-xs font-bold text-slate-600">残り ${p.hand.length}枚</span>
+    </div>
+  `).join("");
+}
+
+async function returnToLobby() {
+  roomData.status = "lobby";
+  await pushRoomUpdate({ status: "lobby" });
+  renderLobby();
+  showView("lobby");
+}
+
+async function pushRoomUpdate(partial) {
+  if (isDemoMode || !isFirebaseReady || !session.roomId) return;
+  try {
+    await db.collection("nanatoridori_rooms").doc(session.roomId).update({
+      ...partial,
+      updatedAt: Date.now()
+    });
+  } catch (e) {
+    console.error("Update failed:", e);
+  }
+}
+</script>
+</body>
+</html>
