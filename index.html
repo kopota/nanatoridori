@@ -245,13 +245,19 @@
         </div>
       </div>
 
-      <!-- 自分の手札（並び替え不可） -->
+      <!-- 自分の手札（並び替え不可・全表示対応） -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-3">
-        <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center justify-between mb-2 gap-2">
           <span class="text-xs font-black text-slate-800">あなたの手札（<span id="my-hand-count">0</span>枚）</span>
-          <span class="text-[10px] font-bold text-slate-400">並び替え不可</span>
+          <div class="flex items-center gap-1.5">
+            <button id="btn-hand-layout" onclick="toggleHandLayout()"
+              class="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-[10px] font-bold text-slate-700 border border-slate-200">
+              表示：全表示(2段)
+            </button>
+            <span class="text-[10px] font-bold text-slate-400">並び替え不可</span>
+          </div>
         </div>
-        <div id="my-hand" class="flex items-end gap-1.5 overflow-x-auto pb-2 pt-3 px-1 hand-scroll min-h-[126px]"></div>
+        <div id="my-hand" class="pt-2 pb-1 min-h-[120px]"></div>
       </div>
     </section>
 
@@ -376,6 +382,14 @@ let session = {
 let roomData = null;
 let selectedIndices = []; // 手札で選択中のインデックス
 let pendingScoutSide = null; // 'left' | 'right' | null
+let handLayoutMode = "grid"; // "grid"（全表示2段） | "row"（横一列・重ね表示）
+
+function toggleHandLayout() {
+  handLayoutMode = handLayoutMode === "grid" ? "row" : "grid";
+  const btn = document.getElementById("btn-hand-layout");
+  if (btn) btn.textContent = handLayoutMode === "grid" ? "表示：全表示(2段)" : "表示：1列重ね";
+  renderGame();
+}
 
 // ============================================================
 // 2. 初期化 & リロード復帰
@@ -885,30 +899,51 @@ function renderGame() {
   }
 
   if (pendingScoutSide) {
-    // 差し込みスロット表示
+    // 差し込みスロット表示（折り返しで全手札を見ながら選択）
+    handEl.className = "flex flex-wrap items-center justify-center gap-1 pt-2 pb-1 min-h-[120px]";
     const parts = [];
     for (let i = 0; i <= me.hand.length; i++) {
-      parts.push(`<button onclick="insertScoutedCard(${i})" class="shrink-0 h-20 px-2 rounded-lg bg-sky-100 hover:bg-sky-200 border-2 border-dashed border-sky-400 text-sky-800 text-[10px] font-black">＋挿す</button>`);
+      parts.push(`<button onclick="insertScoutedCard(${i})" class="shrink-0 h-16 px-1.5 rounded-lg bg-sky-100 hover:bg-sky-200 border-2 border-dashed border-sky-400 text-sky-800 text-[9px] font-black leading-tight">＋<br>挿す</button>`);
       if (i < me.hand.length) {
-        parts.push(renderCardHTML(me.hand[i], "w-14 opacity-80"));
+        parts.push(renderCardHTML(me.hand[i], "w-11 opacity-85"));
       }
     }
     handEl.innerHTML = parts.join("");
     document.getElementById("game-status-msg").textContent = "差し込みたい場所の「＋挿す」をタップしてください";
-  } else {
+  } else if (handLayoutMode === "grid") {
+    // 全表示（最大5〜6枚ずつで自動折り返し・スクロール不要）
+    handEl.className = "grid grid-cols-5 sm:grid-cols-6 gap-1.5 pt-2 pb-1 min-h-[120px]";
     handEl.innerHTML = me.hand.map((n, idx) => {
       const sel = selectedIndices.includes(idx) ? "card-selected" : "";
-      return renderCardHTML(n, `w-16 cursor-pointer ${sel}`, `onclick="toggleHandCard(${idx})"`);
+      const isSameAsPrev = idx > 0 && me.hand[idx] === me.hand[idx - 1];
+      const pairMark = isSameAsPrev ? "ring-2 ring-amber-400" : "";
+      return `
+        <div class="relative">
+          ${renderCardHTML(n, `w-full cursor-pointer ${sel} ${pairMark}`, `onclick="toggleHandCard(${idx})"`)}
+          <span class="absolute top-0.5 left-0.5 bg-black/55 text-white text-[8px] font-black px-1 rounded leading-tight pointer-events-none">${idx + 1}</span>
+        </div>
+      `;
     }).join("");
+    document.getElementById("game-status-msg").textContent = "隣り合う同じ数字をタップして選択（左上の数字が並び順）";
+  } else {
+    // 1列重ね表示（全枚数を横1列に圧縮表示）
+    handEl.className = "flex items-end justify-center pt-4 pb-1 px-2 min-h-[120px] overflow-x-hidden";
+    const overlapClass = me.hand.length >= 10 ? "-ml-5" : (me.hand.length >= 8 ? "-ml-4" : "-ml-2");
+    handEl.innerHTML = me.hand.map((n, idx) => {
+      const sel = selectedIndices.includes(idx) ? "card-selected" : "";
+      const ml = idx === 0 ? "" : overlapClass;
+      return renderCardHTML(n, `w-14 cursor-pointer ${ml} ${sel} z-[${selectedIndices.includes(idx) ? 30 : idx + 1}]`, `onclick="toggleHandCard(${idx})"`);
+    }).join("");
+    document.getElementById("game-status-msg").textContent = "タップで持ち上げて確認・選択できます";
   }
 
   const chosenCards = selectedIndices.map(i => me.hand[i]);
+  const hasField = roomData.field && roomData.field.length > 0;
   const playOk = myTurn && !pendingScoutSide && canBeatField(chosenCards);
   document.getElementById("btn-play").disabled = !playOk;
-  const hasField = roomData.field && roomData.field.length > 0;
   document.getElementById("btn-draw-pass").disabled = !myTurn || !!pendingScoutSide || !hasField;
   document.getElementById("btn-draw-pass").textContent = !hasField
-    ? "場が空のため出してください"
+    ? "場が空（出してください）"
     : (roomData.deck.length > 0 ? "山札を引く" : "パス");
 }
 
