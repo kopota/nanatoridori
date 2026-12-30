@@ -905,8 +905,11 @@ function renderGame() {
   const chosenCards = selectedIndices.map(i => me.hand[i]);
   const playOk = myTurn && !pendingScoutSide && canBeatField(chosenCards);
   document.getElementById("btn-play").disabled = !playOk;
-  document.getElementById("btn-draw-pass").disabled = !myTurn || !!pendingScoutSide;
-  document.getElementById("btn-draw-pass").textContent = roomData.deck.length > 0 ? "山札を引く" : "パス";
+  const hasField = roomData.field && roomData.field.length > 0;
+  document.getElementById("btn-draw-pass").disabled = !myTurn || !!pendingScoutSide || !hasField;
+  document.getElementById("btn-draw-pass").textContent = !hasField
+    ? "場が空のため出してください"
+    : (roomData.deck.length > 0 ? "山札を引く" : "パス");
 }
 
 function toggleHandCard(idx) {
@@ -978,6 +981,10 @@ async function playSelectedCards() {
 
 async function drawOrPass() {
   if (!isMyTurn()) return;
+  if (!roomData.field || roomData.field.length === 0) {
+    showToast("場が空のとき（スタートプレイヤー）はカードを出してください");
+    return;
+  }
   const me = roomData.players.find(p => p.id === session.playerId);
   if (roomData.deck.length > 0) {
     me.hand.push(roomData.deck.pop());
