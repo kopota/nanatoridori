@@ -196,15 +196,26 @@
       <div id="game-opponents" class="flex gap-2 overflow-x-auto pb-1 hand-scroll"></div>
 
       <!-- 場のカード -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 text-center">
-        <div class="flex items-center justify-between text-xs font-bold text-slate-500 mb-2">
-          <span>場のカード（<span id="field-owner">なし</span>）</span>
-          <span id="field-strength" class="text-rose-600 font-black">場なし</span>
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 text-center space-y-2.5">
+        <!-- 山札残り枚数 & 場の強さ -->
+        <div class="flex items-center justify-between gap-2 text-xs font-bold">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
+            <span>🃏 山札残り</span>
+            <span id="field-deck-count" class="text-sm font-black text-slate-900">0</span>
+            <span>枚</span>
+          </div>
+          <span id="field-strength" class="text-rose-600 font-black text-sm">場なし</span>
         </div>
+
+        <!-- 誰が出したかの強調表示 -->
+        <div id="field-owner-badge" class="hidden py-1.5 px-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-black text-amber-950">
+          👑 <span id="field-owner" class="text-sm underline decoration-amber-400 decoration-2">なし</span> が出しました
+        </div>
+
         <div id="field-cards" class="min-h-[104px] flex items-center justify-center gap-2 flex-wrap">
           <span class="text-xs font-bold text-slate-400">好きな同じ数字をまとめて出せます</span>
         </div>
-        <div id="field-info-hint" class="mt-2 text-[11px] font-bold text-slate-500">
+        <div id="field-info-hint" class="text-[11px] font-bold text-slate-500">
           直前の場より強いカードを出すと、元の場のカードを「手札に加える」か「捨てる」か選べます
         </div>
       </div>
@@ -1000,12 +1011,24 @@ function renderGame() {
     pendingPanel.classList.add("hidden");
   }
 
-  // 場のカード
-  document.getElementById("field-owner").textContent = roomData.fieldOwnerName || "なし";
+  // 山札の残り枚数（場エリア内）
+  const fieldDeckEl = document.getElementById("field-deck-count");
+  if (fieldDeckEl) {
+    fieldDeckEl.textContent = roomData.isDuel ? "なし" : String(roomData.deck.length);
+  }
+
+  // 場のカード & 誰が出したかの強調バッジ
+  const ownerBadge = document.getElementById("field-owner-badge");
+  const ownerText = document.getElementById("field-owner");
   if (roomData.field.length === 0) {
+    ownerBadge.classList.add("hidden");
+    ownerText.textContent = "なし";
     document.getElementById("field-strength").textContent = "場なし（スタート）";
     document.getElementById("field-cards").innerHTML = `<span class="text-xs font-bold text-slate-400">好きな同じ数字をまとめて出せます</span>`;
   } else {
+    ownerBadge.classList.remove("hidden");
+    const isMine = roomData.fieldOwnerId === session.playerId;
+    ownerText.textContent = isMine ? `あなた（${roomData.fieldOwnerName}）` : (roomData.fieldOwnerName || "不明");
     document.getElementById("field-strength").textContent = `${roomData.field[0]} × ${roomData.field.length}枚`;
     document.getElementById("field-cards").innerHTML = roomData.field
       .map(n => renderCardHTML(n, "w-16"))
